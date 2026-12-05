@@ -114,7 +114,7 @@ app.post('/api/login', (req, res) => {
 });
 
 app.get('/api/health', (_req, res) =>
-  res.json({ ok: true, mods: modClients().length, store: store?.kind || 'booting', features: ['license', 'friends', 'fwp', 'ftarget'] })
+  res.json({ ok: true, mods: modClients().length, store: store?.kind || 'booting', features: ['license', 'friends', 'fwp', 'ftarget', 'flive'] })
 );
 
 // ---------- license validate (HTTPS) ----------
@@ -353,7 +353,12 @@ async function onFriendMessage(ws, m) {
   if (m.type === 'share') {
     const on = !!m.on && !!normServer(m.server);
     const friends = on && Array.isArray(m.friends) ? [...new Set(m.friends.map(normName).filter(Boolean))].slice(0, 200) : [];
-    ws.share = { on, server: on ? normServer(m.server) : '', friends: new Set(friends) };
+    const wasLive = ws.share?.live ? { server: ws.share.server, peers: friendPeers(ws).filter((c) => c.share.live) } : null;
+    ws.share = { on, server: on ? normServer(m.server) : '', friends: new Set(friends), live: on && !!m.live };
+    // live markers switched off (or left the server): tell the friends that were seeing us
+    if (wasLive && (!ws.share.live || ws.share.server !== wasLive.server)) {
+      for (const c of wasLive.peers) send(c, { type: 'flive', server: wasLive.server, name: ws.player, off: true });
+    }
     if (on) {
       try { await store.setFriends(name, friends); } catch (e) { console.error('setFriends', e.message); }
       await sendFwpSync(ws);
@@ -366,6 +371,14 @@ async function onFriendMessage(ws, m) {
     if (x === null || y === null || z === null || !DIM_RE.test(dim)) return;
     const out = { type: 'fpos', server: ws.share.server, name: ws.player, dim, x: m.x, y: m.y, z: m.z };
     for (const c of friendPeers(ws)) send(c, out);
+  } else if (m.type === 'flive') {
+    // 1.57.0 live friend markers: relayed only when BOTH sides have live markers on (and are mutual friends)
+    if (!ws.share?.on || !ws.share.live || normServer(m.server) !== ws.share.server) return;
+    const dim = String(m.dim || '');
+    const ok = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 30_000_000;
+    if (!ok(m.x) || !ok(m.y) || !ok(m.z) || !DIM_RE.test(dim)) return;
+    const out = { type: 'flive', server: ws.share.server, name: ws.player, dim, x: m.x, y: m.y, z: m.z };
+    for (const c of friendPeers(ws)) if (c.share.live) send(c, out);
   } else if (m.type === 'ftarget') {
     if (!ws.share?.on || normServer(m.server) !== ws.share.server) return;
     const target = clean(m.target, 16).replace(/[^A-Za-z0-9_]/g, '');
@@ -454,7 +467,7 @@ modWss.on('connection', (ws) => {
         console.error('ws license', e);
         send(ws, { type: 'license', ok: false, reason: 'unknown' });
       }
-    } else if (m.type === 'share' || m.type === 'fpos' || m.type === 'fwp' || m.type === 'ftarget') {
+    } else if (m.type === 'share' || m.type === 'fpos' || m.type === 'fwp' || m.type === 'ftarget' || m.type === 'flive') {
       try { await onFriendMessage(ws, m); } catch (e) { console.error('friends', m.type, e.message); }
     } else if (m.type === 'ack' && typeof m.id === 'string') {
       const e = await updateLogEntry(m.id, {
@@ -467,6 +480,9 @@ modWss.on('connection', (ws) => {
   });
 
   ws.on('close', async () => {
+    if (ws.share?.live) {
+      for (const c of friendPeers(ws)) if (c.share.live) send(c, { type: 'flive', server: ws.share.server, name: ws.player, off: true });
+    }
     if (ws.hwid) {
       const still = modClients().some((c) => c !== ws && c.hwid === ws.hwid);
       if (!still) await store.setOnlineByHwid(ws.hwid, false);
