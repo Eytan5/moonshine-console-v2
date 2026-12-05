@@ -30,3 +30,27 @@ CREATE TABLE IF NOT EXISTS command_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_command_log_ts ON command_log (ts DESC);
+
+-- 1.57.0 friends relay: each player's own friend list (mutual = both rows exist) and friend-shared waypoints.
+CREATE TABLE IF NOT EXISTS friend_links (
+  player      TEXT NOT NULL,            -- lower-case Minecraft nickname
+  friend      TEXT NOT NULL,            -- lower-case nickname on the player's friend list
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (player, friend)
+);
+CREATE INDEX IF NOT EXISTS idx_friend_links_friend ON friend_links (friend);
+
+CREATE TABLE IF NOT EXISTS friend_waypoints (
+  id          TEXT PRIMARY KEY,         -- client generated UUID
+  owner       TEXT NOT NULL,            -- lower-case nickname of the player who placed it
+  server      TEXT NOT NULL,            -- normalised server address (no default port)
+  dim         TEXT NOT NULL,            -- e.g. minecraft:overworld
+  name        TEXT NOT NULL,
+  x           INTEGER NOT NULL,
+  y           INTEGER NOT NULL,
+  z           INTEGER NOT NULL,
+  rgb         INTEGER NOT NULL DEFAULT 5636095,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_friend_waypoints_owner_server ON friend_waypoints (owner, server);

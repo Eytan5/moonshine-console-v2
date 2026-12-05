@@ -114,7 +114,7 @@ app.post('/api/login', (req, res) => {
 });
 
 app.get('/api/health', (_req, res) =>
-  res.json({ ok: true, mods: modClients().length, store: store?.kind || 'booting' })
+  res.json({ ok: true, mods: modClients().length, store: store?.kind || 'booting', features: ['license', 'friends', 'fwp', 'ftarget'] })
 );
 
 // ---------- license validate (HTTPS) ----------
@@ -311,6 +311,97 @@ setInterval(() => {
   }
 }, 25_000);
 
+
+// ---------- 1.57.0 friends relay (mutual friends only) ----------
+// share: {type:'share', on, server, friends:[...]}  -> remembers the list (DB friend_links) and sends a waypoint sync
+// fpos:  {type:'fpos', server, name, dim, x, y, z}  -> relayed live to mutual friends on the same server (not stored)
+// fwp:   {type:'fwp', op:'add'|'del', ...}           -> friend waypoints, stored in DB friend_waypoints, relayed
+// ftarget: {type:'ftarget', server, target}         -> "I locked onto <target>", relayed live (not stored)
+const NAME_RE = /^[a-z0-9_]{1,16}$/;
+const SERVER_RE = /^[a-z0-9._:\[\]-]{1,128}$/;
+const DIM_RE = /^[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,64}$/;
+const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+const normName = (s) => { const n = String(s || '').trim().toLowerCase(); return NAME_RE.test(n) ? n : ''; };
+const normServer = (s) => {
+  let v = String(s || '').trim().toLowerCase();
+  if (v.endsWith(':25565')) v = v.slice(0, -6);
+  if (v.endsWith('.')) v = v.slice(0, -1);
+  return SERVER_RE.test(v) && !v.startsWith('sp_') ? v : '';
+};
+const coord = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 30_000_000 ? Math.round(v) : null);
+const me = (ws) => normName(ws.player);
+function liveMutual(a, b) {
+  return a !== b && a.share?.on && b.share?.on && a.share.server === b.share.server
+    && a.share.friends.has(me(b)) && b.share.friends.has(me(a));
+}
+function friendPeers(ws) {
+  return modClients().filter((c) => liveMutual(ws, c));
+}
+async function sendFwpSync(ws) {
+  if (!ws.share?.on || !me(ws)) return;
+  try {
+    const owners = (await store.mutualFriends(me(ws))).filter((o) => ws.share.friends.has(o));
+    const items = await store.listFwp(owners, ws.share.server);
+    send(ws, { type: 'fwp', op: 'sync', server: ws.share.server, items });
+  } catch (e) {
+    console.error('fwp sync', e.message);
+  }
+}
+async function onFriendMessage(ws, m) {
+  const name = me(ws);
+  if (!name) return;
+  if (m.type === 'share') {
+    const on = !!m.on && !!normServer(m.server);
+    const friends = on && Array.isArray(m.friends) ? [...new Set(m.friends.map(normName).filter(Boolean))].slice(0, 200) : [];
+    ws.share = { on, server: on ? normServer(m.server) : '', friends: new Set(friends) };
+    if (on) {
+      try { await store.setFriends(name, friends); } catch (e) { console.error('setFriends', e.message); }
+      await sendFwpSync(ws);
+      // friends that are already online get a fresh sync too (a new mutual link may have appeared)
+      for (const c of friendPeers(ws)) sendFwpSync(c);
+    }
+  } else if (m.type === 'fpos') {
+    if (!ws.share?.on || normServer(m.server) !== ws.share.server) return;
+    const x = coord(m.x), y = coord(m.y), z = coord(m.z), dim = String(m.dim || '');
+    if (x === null || y === null || z === null || !DIM_RE.test(dim)) return;
+    const out = { type: 'fpos', server: ws.share.server, name: ws.player, dim, x: m.x, y: m.y, z: m.z };
+    for (const c of friendPeers(ws)) send(c, out);
+  } else if (m.type === 'ftarget') {
+    if (!ws.share?.on || normServer(m.server) !== ws.share.server) return;
+    const target = clean(m.target, 16).replace(/[^A-Za-z0-9_]/g, '');
+    const out = { type: 'ftarget', server: ws.share.server, from: ws.player, target };
+    for (const c of friendPeers(ws)) send(c, out);
+  } else if (m.type === 'fwp') {
+    if (!ws.share?.on) return;
+    const w = m.wp || {};
+    if (m.op === 'add') {
+      const id = String(w.id || '');
+      const x = coord(w.x), y = coord(w.y), z = coord(w.z), dim = String(w.dim || '');
+      const wpName = clean(w.name, 32);
+      if (!ID_RE.test(id) || x === null || y === null || z === null || !DIM_RE.test(dim) || !wpName) return;
+      const row = await store.upsertFwp({
+        id, owner: name, server: ws.share.server, dim, name: wpName, x, y, z,
+        rgb: Number.isInteger(w.rgb) ? (w.rgb & 0xffffff) : 0x55ffff,
+      });
+      if (!row) return; // id owned by somebody else
+      for (const c of friendPeers(ws)) send(c, { type: 'fwp', op: 'add', wp: row });
+    } else if (m.op === 'del') {
+      const id = String(m.id || w.id || '');
+      if (!ID_RE.test(id)) return;
+      const row = await store.getFwp(id);
+      if (!row) return;
+      if (row.owner !== name && !(await store.isMutual(name, row.owner))) return;
+      await store.deleteFwp(id);
+      const msg = { type: 'fwp', op: 'del', id, dim: row.dim, server: row.server, owner: row.owner };
+      for (const c of modClients()) {
+        if (c === ws || !c.share?.on || c.share.server !== row.server) continue;
+        const cn = me(c);
+        if (cn === row.owner || (c.share.friends.has(row.owner) && await store.isMutual(cn, row.owner))) send(c, msg);
+      }
+    }
+  }
+}
+
 modWss.on('connection', (ws) => {
   ws.alive = true;
   ws.on('pong', () => (ws.alive = true));
@@ -320,6 +411,7 @@ modWss.on('connection', (ws) => {
   ws.hwid = null;
   ws.licenseKey = null;
   ws.version = null;
+  ws.share = { on: false, server: '', friends: new Set() };
 
   ws.on('message', async (raw) => {
     let m;
@@ -362,6 +454,8 @@ modWss.on('connection', (ws) => {
         console.error('ws license', e);
         send(ws, { type: 'license', ok: false, reason: 'unknown' });
       }
+    } else if (m.type === 'share' || m.type === 'fpos' || m.type === 'fwp' || m.type === 'ftarget') {
+      try { await onFriendMessage(ws, m); } catch (e) { console.error('friends', m.type, e.message); }
     } else if (m.type === 'ack' && typeof m.id === 'string') {
       const e = await updateLogEntry(m.id, {
         status: m.ok ? 'executed' : 'failed',
