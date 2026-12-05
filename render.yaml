@@ -1,0 +1,21 @@
+# Render (free plan) — web service only. Postgres is external (Neon).
+# Secrets (ACCESS_CODE, MOD_TOKEN, DATABASE_URL) are set in the Render dashboard — never commit them.
+services:
+  - type: web
+    name: moonshine-console-v2
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm ci
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ACCESS_CODE
+        sync: false
+      - key: MOD_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoonShine Console</title>
+<meta name="theme-color" content="#0b0b12">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%233B82F6'/%3E%3Ccircle cx='21' cy='11' r='10' fill='%230b0b12'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="grain"></div></div>
+<canvas id="matrix" aria-hidden="true"></canvas>
+
+<!-- ============ LOGIN ============ -->
+<main id="login" class="screen">
+  <form id="loginForm" class="glass card login-card" autocomplete="off">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="logo"><span class="moon"></span><h1>MoonShine <em>Console</em></h1></div>
+    <p class="muted">Enter the access code to continue.</p>
+    <label>Access code
+      <input id="code" class="mono code-input" placeholder="XXXX-XXXX-XXXX" maxlength="14" spellcheck="false" required>
+    </label>
+    <label>Display name
+      <input id="name" placeholder="How others see you in the log" maxlength="24" required>
+    </label>
+    <button class="btn primary" type="submit"><span>Enter</span><kbd>↵</kbd></button>
+    <p id="loginError" class="error" role="alert"></p>
+  </form>
+</main>
+
+<!-- ============ CONSOLE ============ -->
+<main id="app" class="screen hidden">
+  <header class="topbar glass">
+    <div class="logo small"><span class="moon"></span><b>MoonShine</b><span class="muted">console</span></div>
+    <div class="status">
+      <span id="wsPill" class="pill"><i class="dot"></i><span>connecting…</span></span>
+      <span id="modPill" class="pill"><i class="dot"></i><span>0 game clients</span></span>
+      <span id="usersPill" class="pill" title=""><span>👥 0</span></span>
+      <span id="keysPill" class="pill"><i class="dot"></i><span>0 keys</span></span>
+    </div>
+    <div class="actions">
+      <button class="icon-btn" id="soundBtn" title="Toggle sounds (S)">🔊</button>
+      <button class="icon-btn" id="matrixBtn" title="Matrix rain (M)">▦</button>
+      <button class="icon-btn" id="keyBtn" title="License keys (K)">🔑</button>
+      <button class="icon-btn" id="helpBtn" title="Shortcuts (?)">?</button>
+      <button class="icon-btn" id="logoutBtn" title="Log out">⎋</button>
+    </div>
+  </header>
+
+  <section class="grid">
+    <!-- composer -->
+    <div class="glass card composer edge" id="composer">
+      <div class="dots"><i></i><i></i><i></i><span class="title">send to game</span></div>
+
+      <div class="row">
+        <div class="seg" id="modeSeg" role="tablist">
+          <button data-mode="chat" class="active" title="Send as chat (a leading / runs a command)">Chat</button>
+          <button data-mode="command" title="Run as command; {target} is replaced by the nickname (or it is appended)">Command</button>
+          <button data-mode="whisper" title="/msg &lt;target&gt; &lt;text&gt;">Whisper</button>
+          <span class="seg-pill"></span>
+        </div>
+        <label class="inline">Client
+          <select id="clientSel"><option value="all">All connected</option></select>
+        </label>
+      </div>
+
+      <div class="row">
+        <label class="target">
+          <span>Target nickname</span>
+          <input id="target" class="mono" placeholder="optional, e.g. Steve" maxlength="16" spellcheck="false" list="nickList">
+          <datalist id="nickList"></datalist>
+        </label>
+      </div>
+
+      <div class="prompt" id="prompt">
+        <span class="caret mono">›</span>
+        <div class="input-wrap">
+          <input id="cmd" class="mono" maxlength="256" spellcheck="false" autocomplete="off" aria-label="Command">
+          <div id="ghost" class="ghost mono" aria-hidden="true"></div>
+        </div>
+        <span id="counter" class="counter mono">0/256</span>
+        <button id="sendBtn" class="send" title="Send (Enter)"><svg viewBox="0 0 24 24"><path d="M3 11.5 21 3l-8.5 18-2-7.5z"/></svg></button>
+        <ul id="suggest" class="suggest glass hidden" role="listbox"></ul>
+      </div>
+      <p id="preview" class="preview mono"></p>
+
+      <div class="macros-head"><span>Quick commands</span><button class="link" id="addMacro">+ save current</button></div>
+      <div id="macros" class="macros"></div>
+
+      <div class="hints"><kbd>Enter</kbd> send <kbd>Tab</kbd> complete <kbd>↑</kbd><kbd>↓</kbd> history <kbd>Ctrl</kbd><kbd>K</kbd> focus <kbd>?</kbd> shortcuts</div>
+    </div>
+
+    <!-- log -->
+    <div class="glass card logcard">
+      <div class="dots"><i></i><i></i><i></i><span class="title">shared command log</span>
+        <span class="spacer"></span>
+        <input id="filter" class="filter mono" placeholder="filter… (Ctrl+F)">
+        <label class="chk"><input type="checkbox" id="mineOnly"> mine</label>
+        <button class="icon-btn sm" id="exportBtn" title="Export CSV">⇩</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <ol id="log" class="log" aria-live="polite"></ol>
+      <button id="jump" class="jump hidden">↓ new entries</button>
+    </div>
+  </section>
+</main>
+
+<div id="help" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="glass card">
+    <div class="dots"><i></i><i></i><i></i><span class="title">keyboard shortcuts</span></div>
+    <dl class="keys">
+      <dt><kbd>Enter</kbd></dt><dd>Send command</dd>
+      <dt><kbd>Tab</kbd> / <kbd>→</kbd></dt><dd>Accept suggestion</dd>
+      <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Command history / navigate suggestions</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>/</kbd></dt><dd>Focus command box</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>1/2/3</kbd></dt><dd>Chat / Command / Whisper mode</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>F</kbd></dt><dd>Filter the log</dd>
+      <dt><kbd>K</kbd></dt><dd>Open license keys</dd>
+      <dt><kbd>Alt</kbd>+<kbd>1…9</kbd></dt><dd>Run quick command</dd>
+      <dt><kbd>M</kbd></dt><dd>Toggle matrix rain</dd>
+      <dt><kbd>S</kbd></dt><dd>Toggle sounds</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close popups</dd>
+    </dl>
+    <button class="btn" id="helpClose">Close</button>
+  </div>
+</div>
+
+<!-- ============ LICENSE KEYS PANEL ============ -->
+<div id="keygen" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="glass card keys-panel">
+    <div class="dots"><i></i><i></i><i></i><span class="title">license keys</span>
+      <span class="spacer"></span>
+      <button class="btn primary sm-btn" id="genKeyBtn" type="button"><span>+ Generate Key</span></button>
+      <button class="icon-btn sm" id="keygenClose" title="Close">✕</button>
+    </div>
+    <p class="muted keys-hint">Generate keys without a HWID. The key binds to a machine on first activation in-game. Disable a key to kill it after the player rejoins (pushed live if they are online).</p>
+    <p id="keyError" class="error" role="alert"></p>
+    <div id="keyFlash" class="key-flash mono hidden"></div>
+    <div class="keys-table-wrap">
+      <table class="keys-table" id="keysTable">
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Status</th>
+            <th>HWID</th>
+            <th>Player</th>
+            <th>Online</th>
+            <th>Created</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="keysBody">
+          <tr class="empty-row"><td colspan="7">No keys yet — generate one.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<div id="toasts" class="toasts"></div>
+<script src="commands.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

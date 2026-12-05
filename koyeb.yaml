@@ -1,0 +1,16 @@
+# Reference config for Koyeb (primary free app host).
+# Prefer creating the service in the Koyeb dashboard or CLI from this repo's Dockerfile.
+# Env vars ACCESS_CODE, MOD_TOKEN, DATABASE_URL must be set in the Koyeb dashboard — never commit them.
+#
+# Suggested settings:
+#   Type: Web Service
+#   Builder: Dockerfile (root Dockerfile)
+#   Instance: Free (Frankfurt or Washington, D.C.)
+#   Instances: 1 (single instance — required for in-memory WS sessions / presence)
+#   Port: use platform PORT (app listens on 0.0.0.0:$PORT)
+#   Health check: HTTP GET /api/health
+#   Routes: /  (HTTPS + WSS on the same public URL)
+#
+# Neon: paste the Neon connection string into DATABASE_URL (sslmode=require is fine).
+# Schema sql/schema.sql is applied automatically on boot.
+name: moonshine-console-v2
